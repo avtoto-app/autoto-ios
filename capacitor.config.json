@@ -1,0 +1,6 @@
+{
+  "appId": "com.autoto.app",
+  "appName": "АвтоТО",
+  "webDir": "www",
+  "ios": { "contentInset": "never" }
+}
