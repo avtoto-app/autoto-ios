@@ -26,6 +26,12 @@
     });
   }
 
+  function numberOrNull(value) {
+    if (value === null || value === undefined || value === '') return null;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+  }
+
   function requestResult(request) {
     return new Promise((resolve, reject) => {
       request.onsuccess = () => resolve(request.result);
@@ -60,7 +66,7 @@
               store.createIndex('byCarId', 'carId', { unique: false });
             }
             if (name === 'expenses') {
-              store.createIndex('byRecordId', 'recordId', { unique: false });
+              store.createIndex('byRecordId', 'maintenanceRecordId', { unique: false });
             }
           }
         });
@@ -81,6 +87,9 @@
     return new Promise(resolve => {
       let request;
       try {
+        // Read only the legacy 'data' backup from the existing 'autoto' DB.
+        // The Service Worker uses the same DB/store for push events under key 'ev';
+        // this migration must never modify or delete that key.
         request = global.indexedDB.open('autoto', 1);
       } catch (_) {
         resolve(null);
@@ -184,7 +193,7 @@
         year: oldCar.year || null,
         engineVolume: oldCar.eng || null,
         attributes: oldCar.attrs || {},
-        currentMileage: Number.isFinite(Number(oldCar.km)) ? Number(oldCar.km) : null,
+        currentMileage: numberOrNull(oldCar.km),
         manualMileage: oldCar.kmManual ?? null,
         mileageCorrection: oldCar.coef ?? 1,
         gpsMileageSinceManual: oldCar.gpsSince ?? 0,
@@ -193,9 +202,7 @@
         legacyFields: {
           next: oldCar.next,
           akey: oldCar.akey,
-          auto: oldCar.auto,
-          autoOn: source.autoOn && String(source.autoCar) === String(oldCar.id),
-          autoCar: oldCar.autoCar
+          auto: oldCar.auto
         }
       });
 
@@ -223,11 +230,11 @@
       });
 
       (Array.isArray(oldCar.h) ? oldCar.h : []).forEach((entry, index) => {
-        if (!entry || !entry.d || !Number.isFinite(Number(entry.k))) return;
+        if (!entry || !entry.d || numberOrNull(entry.k) === null) return;
         result.odometerRecords.push({
           id: makeId(),
           carId,
-          mileage: Number(entry.k),
+          mileage: numberOrNull(entry.k),
           recordedAt: entry.d,
           source: 'legacy',
           legacyIndex: index,
@@ -246,7 +253,7 @@
           legacyId: entry.id ?? index,
           title: entry.name || 'Обслуживание',
           date: entry.date || null,
-          mileage: Number.isFinite(Number(entry.km)) ? Number(entry.km) : null,
+          mileage: numberOrNull(entry.km),
           description: entry.what || '',
           source: 'legacy',
           createdAt: now,
@@ -264,7 +271,7 @@
             amount,
             currency: 'RUB',
             date: entry.date || null,
-            mileage: Number.isFinite(Number(entry.km)) ? Number(entry.km) : null,
+            mileage: numberOrNull(entry.km),
             description: entry.what || '',
             source: 'legacy',
             createdAt: now
@@ -277,6 +284,8 @@
       selectedCarId: carIdMap.get(String(source.cur)) || result.cars[0].id,
       reminderIntervalDays: Number(source.rem) || 14,
       pushEnabled: !!source.push,
+      automaticMileageEnabled: !!source.autoOn,
+      automaticMileageCarId: carIdMap.get(String(source.autoCar)) || null,
       legacyCloudBackupEnabled: !!source.cloud,
       legacyCloudBackupCode: source.cloud || null,
       schemaVersion: 2
@@ -296,6 +305,7 @@
     if (!data.cars.length) throw new Error('Проверка не пройдена: нет автомобилей');
     const carIds = new Set(data.cars.map(x => x.id));
     const itemIds = new Set(data.maintenanceItems.map(x => x.id));
+    const recordIds = new Set(data.maintenanceRecords.map(x => x.id));
     for (const item of data.maintenanceItems) {
       if (!carIds.has(item.carId)) throw new Error('Проверка не пройдена: расходник без автомобиля');
     }
@@ -307,6 +317,9 @@
     }
     for (const expense of data.expenses) {
       if (!carIds.has(expense.carId)) throw new Error('Проверка не пройдена: расход без автомобиля');
+      if (expense.maintenanceRecordId && !recordIds.has(expense.maintenanceRecordId)) {
+        throw new Error('Проверка не пройдена: расход связан с неизвестной работой');
+      }
     }
     for (const point of data.odometerRecords) {
       if (!carIds.has(point.carId)) throw new Error('Проверка не пройдена: пробег без автомобиля');
