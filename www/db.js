@@ -1,12 +1,16 @@
-/* AutoTO 2.0 — локальная база данных и безопасная миграция.
- * Старые данные не удаляются и не изменяются.
+
+/* AutoTO 2.0 — Database layer
+ * Новая база данных и безопасная миграция старых данных.
+ * Исходные данные не удаляются и не перезаписываются.
  */
 (function (global) {
   'use strict';
 
   const DB_NAME = 'autoto-data-v2';
   const DB_VERSION = 1;
-  const LEGACY_KEY = 'autoto-v1';
+  const LEGACY_STORAGE_KEY = 'autoto-v1';
+  const LEGACY_DB_NAME = 'autoto';
+  const LEGACY_STORE_NAME = 's';
 
   const STORE_NAMES = [
     'cars',
@@ -20,23 +24,38 @@
     'meta'
   ];
 
-  let dbPromise;
+  let dbPromise = null;
 
-  function makeId() {
-    if (global.crypto && typeof global.crypto.randomUUID === 'function') {
-      return global.crypto.randomUUID();
+  function makeId(prefix, oldId) {
+    if (oldId !== undefined && oldId !== null && oldId !== '') {
+      return prefix + '_' + String(oldId);
     }
 
-    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
-      const r = Math.random() * 16 | 0;
-      return (c === 'x' ? r : (r & 3 | 8)).toString(16);
-    });
+    if (global.crypto && global.crypto.randomUUID) {
+      return prefix + '_' + global.crypto.randomUUID();
+    }
+
+    return prefix + '_' + Date.now().toString(36) + '_' +
+      Math.random().toString(36).slice(2, 9);
   }
 
-  function numberOrNull(value) {
-    if (value === null || value === undefined || value === '') return null;
+  function validNumber(value) {
+    if (value === null || value === undefined || value === '') {
+      return null;
+    }
+
     const number = Number(value);
     return Number.isFinite(number) ? number : null;
+  }
+
+  function safeArray(value) {
+    return Array.isArray(value) ? value : [];
+  }
+
+  function safeObject(value) {
+    return value && typeof value === 'object' && !Array.isArray(value)
+      ? value
+      : {};
   }
 
   function requestResult(request) {
@@ -48,11 +67,14 @@
     });
   }
 
-  function transactionDone(tx) {
+  function transactionDone(transaction) {
     return new Promise((resolve, reject) => {
-      tx.oncomplete = () => resolve();
-      tx.onabort = tx.onerror = () => reject(
-        tx.error || new Error('Транзакция IndexedDB отменена')
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(
+        transaction.error || new Error('Ошибка транзакции')
+      );
+      transaction.onabort = () => reject(
+        transaction.error || new Error('Транзакция отменена')
       );
     });
   }
@@ -62,7 +84,7 @@
 
     dbPromise = new Promise((resolve, reject) => {
       if (!global.indexedDB) {
-        reject(new Error('IndexedDB недоступна в этом браузере'));
+        reject(new Error('IndexedDB не поддерживается'));
         return;
       }
 
@@ -71,28 +93,71 @@
       request.onupgradeneeded = () => {
         const db = request.result;
 
-        STORE_NAMES.forEach(name => {
-          if (db.objectStoreNames.contains(name)) return;
+        if (!db.objectStoreNames.contains('cars')) {
+          db.createObjectStore('cars', { keyPath: 'id' });
+        }
 
-          if (name === 'settings' || name === 'meta') {
-            db.createObjectStore(name, { keyPath: 'key' });
-            return;
-          }
+        if (!db.objectStoreNames.contains('maintenanceItems')) {
+          const store = db.createObjectStore(
+            'maintenanceItems',
+            { keyPath: 'id' }
+          );
+          store.createIndex('byCarId', 'carId', { unique: false });
+        }
 
-          const store = db.createObjectStore(name, { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('maintenanceRecords')) {
+          const store = db.createObjectStore(
+            'maintenanceRecords',
+            { keyPath: 'id' }
+          );
+          store.createIndex('byCarId', 'carId', { unique: false });
+          store.createIndex('byItemId', 'itemId', { unique: false });
+        }
 
-          if (name !== 'cars' && name !== 'attachments') {
-            store.createIndex('byCarId', 'carId', { unique: false });
-          }
+        if (!db.objectStoreNames.contains('expenses')) {
+          const store = db.createObjectStore(
+            'expenses',
+            { keyPath: 'id' }
+          );
+          store.createIndex('byCarId', 'carId', { unique: false });
+          store.createIndex(
+            'byRecordId',
+            'maintenanceRecordId',
+            { unique: false }
+          );
+        }
 
-          if (name === 'expenses') {
-            store.createIndex(
-              'byRecordId',
-              'maintenanceRecordId',
-              { unique: false }
-            );
-          }
-        });
+        if (!db.objectStoreNames.contains('odometerRecords')) {
+          const store = db.createObjectStore(
+            'odometerRecords',
+            { keyPath: 'id' }
+          );
+          store.createIndex('byCarId', 'carId', { unique: false });
+        }
+
+        if (!db.objectStoreNames.contains('reminders')) {
+          const store = db.createObjectStore(
+            'reminders',
+            { keyPath: 'id' }
+          );
+          store.createIndex('byCarId', 'carId', { unique: false });
+        }
+
+        if (!db.objectStoreNames.contains('attachments')) {
+          const store = db.createObjectStore(
+            'attachments',
+            { keyPath: 'id' }
+          );
+          store.createIndex('byCarId', 'carId', { unique: false });
+        }
+
+        if (!db.objectStoreNames.contains('settings')) {
+          db.createObjectStore('settings', { keyPath: 'key' });
+        }
+
+        if (!db.objectStoreNames.contains('meta')) {
+          db.createObjectStore('meta', { keyPath: 'key' });
+        }
       };
 
       request.onsuccess = () => {
@@ -103,105 +168,103 @@
 
       request.onerror = () => {
         dbPromise = null;
-        reject(request.error || new Error('Не удалось открыть базу AutoTO 2.0'));
+        reject(request.error || new Error('Не удалось открыть базу AutoTO'));
       };
 
       request.onblocked = () => {
-        dbPromise = null;
-        reject(new Error(
-          'База занята другой открытой вкладкой. Закройте другие окна AutoTO.'
-        ));
+        console.warn('Открытие базы ожидает закрытия другой вкладки');
       };
     });
 
     return dbPromise;
   }
 
-  // Читаем старую IndexedDB, не изменяя её содержимое.
-  async function getLegacyFromIndexedDB() {
-    if (!global.indexedDB) return null;
+  function readLegacyLocalStorage() {
+    try {
+      const raw = global.localStorage
+        ? global.localStorage.getItem(LEGACY_STORAGE_KEY)
+        : null;
 
-    return new Promise(resolve => {
+      return raw ? JSON.parse(raw) : null;
+    } catch (error) {
+      console.warn('Не удалось прочитать старые локальные данные:', error);
+      return null;
+    }
+  }
+
+  function readLegacyIndexedDB() {
+    return new Promise((resolve) => {
+      if (!global.indexedDB) {
+        resolve(null);
+        return;
+      }
+
       let request;
 
       try {
-        // Без указания версии — не понижаем версию существующей базы.
-        request = global.indexedDB.open('autoto');
+        request = global.indexedDB.open(LEGACY_DB_NAME);
       } catch (_) {
         resolve(null);
         return;
       }
 
-      request.onupgradeneeded = event => {
-        // Если базы ещё не было, не создаём пустую старую базу.
+      request.onupgradeneeded = (event) => {
         if (event.oldVersion === 0) {
           request.transaction.abort();
+        }
+      };
+
+      request.onsuccess = async () => {
+        const database = request.result;
+
+        if (!database.objectStoreNames.contains(LEGACY_STORE_NAME)) {
+          database.close();
+          resolve(null);
           return;
         }
 
-        // Не создаём отсутствующее хранилище в существующей базе.
-        if (!request.result.objectStoreNames.contains('s')) {
-          request.transaction.abort();
+        try {
+          const transaction = database.transaction(
+            LEGACY_STORE_NAME,
+            'readonly'
+          );
+          const done = transactionDone(transaction);
+          const dataRequest = transaction
+            .objectStore(LEGACY_STORE_NAME)
+            .get('data');
+
+          const result = await requestResult(dataRequest);
+          await done;
+          database.close();
+
+          if (typeof result === 'string') {
+            try {
+              resolve(JSON.parse(result));
+            } catch (_) {
+              resolve(null);
+            }
+          } else {
+            resolve(result || null);
+          }
+        } catch (error) {
+          database.close();
+          console.warn('Ошибка чтения старой IndexedDB:', error);
+          resolve(null);
         }
       };
 
       request.onerror = () => resolve(null);
       request.onblocked = () => resolve(null);
-
-      request.onsuccess = () => {
-        const oldDb = request.result;
-
-        if (!oldDb.objectStoreNames.contains('s')) {
-          oldDb.close();
-          resolve(null);
-          return;
-        }
-
-        let getRequest;
-
-        try {
-          getRequest = oldDb
-            .transaction('s', 'readonly')
-            .objectStore('s')
-            .get('data');
-        } catch (_) {
-          oldDb.close();
-          resolve(null);
-          return;
-        }
-
-        getRequest.onsuccess = () => {
-          oldDb.close();
-
-          try {
-            const value = getRequest.result;
-            resolve(
-              typeof value === 'string'
-                ? JSON.parse(value)
-                : (value || null)
-            );
-          } catch (_) {
-            resolve(null);
-          }
-        };
-
-        getRequest.onerror = () => {
-          oldDb.close();
-          resolve(null);
-        };
-      };
     });
   }
 
   function isLegacyGarage(value) {
     if (!value || typeof value !== 'object') return false;
 
-    // Новый для старой версии формат с несколькими автомобилями.
     if (Array.isArray(value.cars) && value.cars.length > 0) {
       return true;
     }
 
-    // Старый формат с одним автомобилем.
     return (
       Array.isArray(value.items) &&
       (
@@ -213,26 +276,20 @@
   }
 
   async function readLegacy() {
-    let localValue = null;
+    const localData = readLegacyLocalStorage();
 
-    try {
-      const raw = global.localStorage &&
-        global.localStorage.getItem(LEGACY_KEY);
-
-      if (raw) localValue = JSON.parse(raw);
-    } catch (_) {
-      // При ошибке чтения пробуем старую IndexedDB.
-    }
-
-    if (isLegacyGarage(localValue)) {
-      return { data: localValue, source: 'localStorage' };
-    }
-
-    const indexedValue = await getLegacyFromIndexedDB();
-
-    if (isLegacyGarage(indexedValue)) {
+    if (isLegacyGarage(localData)) {
       return {
-        data: indexedValue,
+        data: localData,
+        source: 'localStorage'
+      };
+    }
+
+    const indexedData = await readLegacyIndexedDB();
+
+    if (isLegacyGarage(indexedData)) {
+      return {
+        data: indexedData,
         source: 'legacy-indexeddb'
       };
     }
@@ -240,36 +297,14 @@
     return null;
   }
 
-  function legacyToV2(legacy) {
-    let source = legacy;
-
-    // Поддержка старого формата с одним автомобилем.
-    if (
-      source &&
-      Array.isArray(source.items) &&
-      !Array.isArray(source.cars)
-    ) {
-      source = {
-        cars: [Object.assign({}, source, {
-          id: source.id || 1
-        })],
-        cur: source.id || 1,
-        nid: source.nid,
-        rem: source.rem,
-        push: source.push,
-        autoOn: source.autoOn,
-        autoCar: source.autoCar,
-        cloud: source.cloud
-      };
+  function legacyToV2(source) {
+    if (!isLegacyGarage(source)) {
+      throw new Error('Старые данные AutoTO не найдены');
     }
 
-    if (
-      !source ||
-      !Array.isArray(source.cars) ||
-      source.cars.length === 0
-    ) {
-      throw new Error('Старая база не содержит автомобилей');
-    }
+    const oldCars = Array.isArray(source.cars)
+      ? source.cars
+      : [source];
 
     const result = {
       cars: [],
@@ -278,324 +313,211 @@
       expenses: [],
       odometerRecords: [],
       reminders: [],
+      attachments: [],
       settings: [],
-      counts: {}
+      meta: []
     };
 
     const carIdMap = new Map();
-    const itemIdMap = new Map();
-    const now = new Date().toISOString();
 
-    source.cars.forEach((oldCar, carIndex) => {
-      const oldCarId = oldCar.id ?? carIndex;
-      const carId = makeId();
+    oldCars.forEach((oldCar, carIndex) => {
+      const car = safeObject(oldCar);
+      const oldCarId = car.id !== undefined ? car.id : carIndex + 1;
+      const newCarId = makeId('car', oldCarId);
+      const itemIdMap = new Map();
 
-      carIdMap.set(String(oldCarId), carId);
+      carIdMap.set(String(oldCarId), newCarId);
+
+      const mileage = validNumber(car.km);
 
       result.cars.push({
-        id: carId,
-        legacyId: oldCarId,
-
-        name: oldCar.car ||
-          [oldCar.brand, oldCar.model].filter(Boolean).join(' ') ||
-          'Мой автомобиль',
-
-        brand: oldCar.brand || '',
-        model: oldCar.model || '',
-        year: oldCar.year || null,
-        engineVolume: oldCar.eng || null,
-        attributes: oldCar.attrs || {},
-
-        currentMileage: numberOrNull(oldCar.km),
-        manualMileage: numberOrNull(oldCar.kmManual),
-        mileageCorrection: numberOrNull(oldCar.coef) ?? 1,
-        gpsMileageSinceManual: numberOrNull(oldCar.gpsSince) ?? 0,
-
-        createdAt: now,
-        updatedAt: now,
-
+        id: newCarId,
+        name: car.car ||
+          [car.brand, car.model].filter(Boolean).join(' ') ||
+          'Автомобиль',
+        brand: car.brand || '',
+        model: car.model || '',
+        year: car.year || '',
+        engine: car.eng || '',
+        mileage: mileage,
+        mileageManual: car.kmManual === true,
+        coefficient: validNumber(car.coef),
+        gpsSince: car.gpsSince || null,
+        next: safeObject(car.next),
         legacyFields: {
-          nextItemId: oldCar.next,
-          attributesKey: oldCar.akey,
-          auto: oldCar.auto
-        }
+          oldId: oldCarId,
+          attributes: safeObject(car.attrs),
+          attributesKey: car.akey || null
+        },
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
       });
 
-      // Расходники и интервалы обслуживания.
-      (Array.isArray(oldCar.items) ? oldCar.items : [])
-        .forEach((item, itemIndex) => {
-          const itemId = makeId();
+      if (mileage !== null) {
+        result.odometerRecords.push({
+          id: makeId('odo', oldCarId),
+          carId: newCarId,
+          mileage: mileage,
+          date: new Date().toISOString(),
+          source: 'legacy_migration',
+          note: 'Пробег на момент переноса данных'
+        });
+      }
 
-          itemIdMap.set(
-            String(oldCarId) + ':' + String(item.id ?? itemIndex),
-            itemId
-          );
+      safeArray(car.items).forEach((oldItem, itemIndex) => {
+        const item = safeObject(oldItem);
+        const oldItemId = item.id !== undefined
+          ? item.id
+          : itemIndex + 1;
+        const newItemId = makeId(
+          'item',
+          String(oldCarId) + '_' + String(oldItemId)
+        );
 
-          result.maintenanceItems.push({
-            id: itemId,
-            carId,
-            legacyId: item.id ?? itemIndex,
+        itemIdMap.set(String(oldItemId), newItemId);
 
-            name: item.name || 'Расходник',
-            category: item.category || null,
-            manufacturer: item.manufacturer || '',
-            partNumber: item.partNumber || '',
-
-            intervalKm: numberOrNull(item.km) ?? 0,
-            intervalMonths: numberOrNull(item.mo) ?? 0,
-
-            lastReplacementMileage: numberOrNull(item.lastKm),
-            lastReplacementDate: item.lastDate || null,
-
-            notes: item.why || '',
-            grammaticalName: item.gen || '',
-            isRecommended: !!item.auto,
-
-            createdAt: now,
-            updatedAt: now
-          });
+        result.maintenanceItems.push({
+          id: newItemId,
+          carId: newCarId,
+          name: item.name || 'Обслуживание',
+          intervalMileage: validNumber(item.km),
+          intervalMonths: validNumber(item.mo),
+          lastMileage: validNumber(item.lastKm),
+          lastDate: item.lastDate || null,
+          reason: item.why || '',
+          generation: item.gen || '',
+          automatic: item.auto !== false,
+          legacyId: oldItemId
         });
 
-      // История изменения пробега.
-      (Array.isArray(oldCar.h) ? oldCar.h : [])
-        .forEach((entry, index) => {
-          if (!entry || !entry.d || numberOrNull(entry.k) === null) {
-            return;
-          }
-
-          result.odometerRecords.push({
-            id: makeId(),
-            carId,
-            mileage: Number(entry.k),
-            recordedAt: entry.d,
-            source: 'legacy',
-            legacyIndex: index,
-            createdAt: now
-          });
-        });
-
-      // История обслуживания и связанные расходы.
-      (Array.isArray(oldCar.log) ? oldCar.log : [])
-        .forEach((entry, index) => {
-          if (!entry || typeof entry !== 'object') return;
-
-          const recordId = makeId();
-
-          const mappedItemId = itemIdMap.get(
-            String(oldCarId) + ':' + String(entry.iid)
-          );
+        safeArray(item.h).forEach((history, historyIndex) => {
+          const entry = safeObject(history);
 
           result.maintenanceRecords.push({
-            id: recordId,
-            carId,
-            maintenanceItemId: mappedItemId || null,
-            legacyId: entry.id ?? index,
-
-            title: entry.name || 'Обслуживание',
-            date: entry.date || null,
-            mileage: numberOrNull(entry.km),
-            description: entry.what || '',
-
-            source: 'legacy',
-            createdAt: now,
-            updatedAt: now
+            id: makeId(
+              'service',
+              String(oldCarId) + '_' + String(oldItemId) +
+              '_' + String(historyIndex)
+            ),
+            carId: newCarId,
+            itemId: newItemId,
+            date: entry.d || null,
+            mileage: validNumber(entry.k),
+            description: item.name || 'Обслуживание',
+            source: 'legacy_history'
           });
-
-          const amount = numberOrNull(entry.cost) ?? 0;
-
-          if (amount > 0) {
-            result.expenses.push({
-              id: makeId(),
-              carId,
-              maintenanceRecordId: recordId,
-
-              category: 'maintenance',
-              title: entry.name || 'Обслуживание',
-              amount,
-              currency: 'RUB',
-
-              date: entry.date || null,
-              mileage: numberOrNull(entry.km),
-              description: entry.what || '',
-
-              source: 'legacy',
-              createdAt: now
-            });
-          }
         });
+      });
+
+      safeArray(car.log).forEach((oldLog, logIndex) => {
+        const entry = safeObject(oldLog);
+        const oldItemId = entry.iid;
+        const itemId = oldItemId !== undefined && oldItemId !== null
+          ? itemIdMap.get(String(oldItemId)) || null
+          : null;
+
+        const recordId = makeId(
+          'service',
+          String(oldCarId) + '_log_' + String(logIndex)
+        );
+
+        result.maintenanceRecords.push({
+          id: recordId,
+          carId: newCarId,
+          itemId: itemId,
+          date: entry.date || null,
+          mileage: validNumber(entry.km),
+          description: entry.name || 'Обслуживание',
+          details: entry.what || '',
+          source: 'legacy_log'
+        });
+
+        const cost = validNumber(entry.cost);
+
+        if (cost !== null && cost > 0) {
+          result.expenses.push({
+            id: makeId(
+              'expense',
+              String(oldCarId) + '_log_' + String(logIndex)
+            ),
+            carId: newCarId,
+            maintenanceRecordId: recordId,
+            date: entry.date || null,
+            amount: cost,
+            category: 'maintenance',
+            description: entry.name || 'Расходы на обслуживание',
+            details: entry.what || '',
+            source: 'legacy_log'
+          });
+        }
+      });
     });
 
-    const selectedCarId =
-      carIdMap.get(String(source.cur)) ||
-      result.cars[0].id;
+    const selectedOldCarId = source.cur;
+    const selectedCarId = selectedOldCarId !== undefined &&
+      selectedOldCarId !== null
+      ? carIdMap.get(String(selectedOldCarId)) || null
+      : result.cars[0]?.id || null;
 
-    const automaticMileageCarId =
-      carIdMap.get(String(source.autoCar)) || null;
+    const automaticCarId = source.autoCar !== undefined &&
+      source.autoCar !== null
+      ? carIdMap.get(String(source.autoCar)) || null
+      : null;
 
-    result.settings.push({
-      key: 'global',
+    result.settings.push(
+      { key: 'selectedCarId', value: selectedCarId },
+      { key: 'automaticMileageEnabled', value: source.autoOn === true },
+      { key: 'automaticMileageCarId', value: automaticCarId },
+      { key: 'legacyNextCarId', value: source.nid ?? null },
+      { key: 'legacyReminders', value: safeArray(source.rem) },
+      { key: 'legacyPushSettings', value: safeObject(source.push) },
+      { key: 'legacyCloudSettings', value: safeObject(source.cloud) }
+    );
+
+    result.meta.push({
+      key: 'legacyMigration',
       value: {
-        selectedCarId,
-
-        reminderIntervalDays: numberOrNull(source.rem) ?? 14,
-        pushEnabled: !!source.push,
-
-        automaticMileageEnabled: !!source.autoOn,
-        automaticMileageCarId,
-
-        legacyNextCarId: source.nid ?? null,
-
-        legacyCloudBackupEnabled: !!source.cloud,
-        legacyCloudBackupCode:
-          typeof source.cloud === 'string' ? source.cloud : null,
-
-        schemaVersion: 2
+        completedAt: new Date().toISOString(),
+        source: LEGACY_STORAGE_KEY,
+        version: 1
       }
     });
-
-    result.counts = {
-      cars: result.cars.length,
-      maintenanceItems: result.maintenanceItems.length,
-      maintenanceRecords: result.maintenanceRecords.length,
-      expenses: result.expenses.length,
-      odometerRecords: result.odometerRecords.length
-    };
 
     return result;
   }
 
   function validateConverted(data) {
-    if (!data.cars.length) {
-      throw new Error('Проверка не пройдена: нет автомобилей');
+    if (!data || !Array.isArray(data.cars) || data.cars.length === 0) {
+      throw new Error('Проверка не пройдена: автомобили не найдены');
     }
 
-    const carIds = new Set(data.cars.map(x => x.id));
-    const itemIds = new Set(data.maintenanceItems.map(x => x.id));
-    const recordIds = new Set(data.maintenanceRecords.map(x => x.id));
+    const carIds = new Set(data.cars.map(car => car.id));
 
-    for (const item of data.maintenanceItems) {
+    STORE_NAMES.forEach(name => {
+      if (!Array.isArray(data[name])) {
+        throw new Error('Проверка не пройдена: ' + name);
+      }
+    });
+
+    data.maintenanceItems.forEach(item => {
       if (!carIds.has(item.carId)) {
-        throw new Error('Расходник не связан с автомобилем');
+        throw new Error('У записи обслуживания отсутствует автомобиль');
       }
-    }
+    });
 
-    for (const record of data.maintenanceRecords) {
+    data.maintenanceRecords.forEach(record => {
       if (!carIds.has(record.carId)) {
-        throw new Error('Обслуживание не связано с автомобилем');
+        throw new Error('У истории обслуживания отсутствует автомобиль');
       }
+    });
 
-      if (
-        record.maintenanceItemId &&
-        !itemIds.has(record.maintenanceItemId)
-      ) {
-        throw new Error('Неизвестный расходник в истории');
-      }
-    }
-
-    for (const expense of data.expenses) {
+    data.expenses.forEach(expense => {
       if (!carIds.has(expense.carId)) {
-        throw new Error('Расход не связан с автомобилем');
+        throw new Error('У расхода отсутствует автомобиль');
       }
-
-      if (
-        expense.maintenanceRecordId &&
-        !recordIds.has(expense.maintenanceRecordId)
-      ) {
-        throw new Error('Расход связан с неизвестной записью обслуживания');
-      }
-    }
-
-    for (const point of data.odometerRecords) {
-      if (!carIds.has(point.carId)) {
-        throw new Error('Пробег не связан с автомобилем');
-      }
-    }
+    });
 
     return true;
-  }
-
-  async function getMigrationStatus() {
-    const db = await openDatabase();
-    const tx = db.transaction('meta', 'readonly');
-
-    const value = await requestResult(
-      tx.objectStore('meta').get('migration-v1-to-v2')
-    );
-
-    return value || null;
-  }
-
-  async function migrateLegacy() {
-    const db = await openDatabase();
-    const existing = await getMigrationStatus();
-
-    if (existing && existing.status === 'completed') {
-      return {
-        status: 'already-completed',
-        report: existing.report
-      };
-    }
-
-    const legacy = await readLegacy();
-
-    if (!legacy) {
-      return { status: 'no-legacy-data' };
-    }
-
-    const converted = legacyToV2(legacy.data);
-    validateConverted(converted);
-
-    const report = {
-      source: legacy.source,
-      migratedAt: new Date().toISOString(),
-      counts: converted.counts,
-      legacySnapshotPreserved: true
-    };
-
-    const tx = db.transaction(STORE_NAMES, 'readwrite');
-    const done = transactionDone(tx);
-
-    // Сохраняем исходную копию старых данных.
-    tx.objectStore('meta').put({
-      key: 'legacy-v1-snapshot',
-      value: legacy.data,
-      savedAt: report.migratedAt
-    });
-
-    converted.cars.forEach(x =>
-      tx.objectStore('cars').put(x)
-    );
-
-    converted.maintenanceItems.forEach(x =>
-      tx.objectStore('maintenanceItems').put(x)
-    );
-
-    converted.maintenanceRecords.forEach(x =>
-      tx.objectStore('maintenanceRecords').put(x)
-    );
-
-    converted.expenses.forEach(x =>
-      tx.objectStore('expenses').put(x)
-    );
-
-    converted.odometerRecords.forEach(x =>
-      tx.objectStore('odometerRecords').put(x)
-    );
-
-    converted.settings.forEach(x =>
-      tx.objectStore('settings').put(x)
-    );
-
-    tx.objectStore('meta').put({
-      key: 'migration-v1-to-v2',
-      status: 'completed',
-      report,
-      counts: converted.counts
-    });
-
-    await done;
-
-    return { status: 'completed', report };
   }
 
   async function getAll(storeName) {
@@ -605,19 +527,29 @@
 
     const db = await openDatabase();
     const tx = db.transaction(storeName, 'readonly');
+    const done = transactionDone(tx);
+    const result = await requestResult(
+      tx.objectStore(storeName).getAll()
+    );
 
-    return requestResult(tx.objectStore(storeName).getAll());
+    await done;
+    return result;
   }
 
-  async function get(storeName, id) {
+  async function get(storeName, key) {
     if (!STORE_NAMES.includes(storeName)) {
       throw new Error('Неизвестное хранилище: ' + storeName);
     }
 
     const db = await openDatabase();
     const tx = db.transaction(storeName, 'readonly');
+    const done = transactionDone(tx);
+    const result = await requestResult(
+      tx.objectStore(storeName).get(key)
+    );
 
-    return requestResult(tx.objectStore(storeName).get(id));
+    await done;
+    return result;
   }
 
   async function put(storeName, value) {
@@ -627,52 +559,130 @@
 
     const db = await openDatabase();
     const tx = db.transaction(storeName, 'readwrite');
+    const done = transactionDone(tx);
 
     tx.objectStore(storeName).put(value);
-
-    await transactionDone(tx);
+    await done;
 
     return value;
   }
 
-  async function remove(storeName, id) {
+  async function remove(storeName, key) {
     if (!STORE_NAMES.includes(storeName)) {
       throw new Error('Неизвестное хранилище: ' + storeName);
     }
 
     const db = await openDatabase();
     const tx = db.transaction(storeName, 'readwrite');
+    const done = transactionDone(tx);
 
-    tx.objectStore(storeName).delete(id);
-
-    await transactionDone(tx);
+    tx.objectStore(storeName).delete(key);
+    await done;
   }
 
   async function getSettings() {
-    const entry = await get('settings', 'global');
-    return entry ? entry.value : null;
-  }
+    const entries = await getAll('settings');
+    const settings = {};
 
-  async function setSettings(value) {
-    return put('settings', {
-      key: 'global',
-      value
+    entries.forEach(entry => {
+      settings[entry.key] = entry.value;
     });
+
+    return settings;
   }
 
-  global.AutoTODB = Object.freeze({
-    version: 2,
+  async function setSettings(values) {
+    const settings = safeObject(values);
+    const db = await openDatabase();
+    const tx = db.transaction('settings', 'readwrite');
+    const done = transactionDone(tx);
+    const store = tx.objectStore('settings');
+
+    Object.keys(settings).forEach(key => {
+      store.put({ key: key, value: settings[key] });
+    });
+
+    await done;
+    return getSettings();
+  }
+
+  async function getMigrationStatus() {
+    const marker = await get('meta', 'legacyMigration');
+
+    return {
+      completed: Boolean(marker && marker.value),
+      details: marker ? marker.value : null
+    };
+  }
+
+  async function migrateLegacy() {
+    const status = await getMigrationStatus();
+
+    if (status.completed) {
+      return {
+        migrated: false,
+        reason: 'already_migrated',
+        details: status.details
+      };
+    }
+
+    const legacy = await readLegacy();
+
+    if (!legacy) {
+      return {
+        migrated: false,
+        reason: 'legacy_data_not_found'
+      };
+    }
+
+    const converted = legacyToV2(legacy.data);
+    validateConverted(converted);
+
+    const db = await openDatabase();
+    const tx = db.transaction(STORE_NAMES, 'readwrite');
+    const done = transactionDone(tx);
+
+    try {
+      STORE_NAMES.forEach(storeName => {
+        const store = tx.objectStore(storeName);
+
+        converted[storeName].forEach(record => {
+          store.put(record);
+        });
+      });
+
+      await done;
+    } catch (error) {
+      try {
+        tx.abort();
+      } catch (_) {
+        // Транзакция могла уже завершиться.
+      }
+
+      throw error;
+    }
+
+    return {
+      migrated: true,
+      source: legacy.source,
+      counts: Object.fromEntries(
+        STORE_NAMES.map(name => [name, converted[name].length])
+      )
+    };
+  }
+
+  global.AutoTODB = {
     open: openDatabase,
-    migrateLegacy,
-    getMigrationStatus,
-    getAll,
-    get,
-    put,
-    remove,
-    getSettings,
-    setSettings,
-    validateConverted,
+    migrateLegacy: migrateLegacy,
+    getMigrationStatus: getMigrationStatus,
+    getAll: getAll,
+    get: get,
+    put: put,
+    remove: remove,
+    getSettings: getSettings,
+    setSettings: setSettings,
+    validateConverted: validateConverted,
     _legacyToV2: legacyToV2
-  });
+  };
 
 })(typeof window !== 'undefined' ? window : globalThis);
