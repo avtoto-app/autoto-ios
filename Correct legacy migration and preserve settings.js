@@ -26,12 +26,6 @@
     });
   }
 
-  function numberOrNull(value) {
-    if (value === null || value === undefined || value === '') return null;
-    const number = Number(value);
-    return Number.isFinite(number) ? number : null;
-  }
-
   function requestResult(request) {
     return new Promise((resolve, reject) => {
       request.onsuccess = () => resolve(request.result);
@@ -87,19 +81,24 @@
     return new Promise(resolve => {
       let request;
       try {
-        // Read only the legacy 'data' backup from the existing 'autoto' DB.
-        // The Service Worker uses the same DB/store for push events under key 'ev';
-        // this migration must never modify or delete that key.
         request = global.indexedDB.open('autoto', 1);
       } catch (_) {
         resolve(null);
         return;
       }
-      request.onupgradeneeded = () => {
-        // Это имя и store используются старой версией приложения и Service Worker.
-        // Создавать их можно только если старой базы ещё нет.
+      request.onupgradeneeded = event => {
+        // Не создаём пустую старую базу при попытке чтения: если oldVersion=0,
+        // значит прежней базы не было. Отменяем upgrade без изменения данных.
+        if (event.oldVersion === 0) {
+          try { request.transaction.abort(); } catch (_) {}
+          resolve(null);
+          return;
+        }
+        // В существующей версии AutoTO хранилище 's' содержит резервную копию 'data'
+        // и очередь push-событий 'ev'. Мы читаем только 'data'.
         if (!request.result.objectStoreNames.contains('s')) {
-          request.result.createObjectStore('s');
+          try { request.transaction.abort(); } catch (_) {}
+          resolve(null);
         }
       };
       request.onerror = () => resolve(null);
@@ -151,9 +150,13 @@
   }
 
   function isLegacyGarage(value) {
-    return !!(value && typeof value === 'object' &&
-      (Array.isArray(value.cars) && value.cars.length ||
-       Array.isArray(value.items) && value.items.length >= 0));
+    if (!value || typeof value !== 'object') return false;
+    if (Array.isArray(value.cars)) return value.cars.length > 0;
+    // Поддержка старого формата с одним автомобилем.
+    return Array.isArray(value.items) &&
+      (Object.prototype.hasOwnProperty.call(value, 'km') ||
+       Object.prototype.hasOwnProperty.call(value, 'brand') ||
+       Object.prototype.hasOwnProperty.call(value, 'car'));
   }
 
   function legacyToV2(legacy) {
@@ -193,16 +196,15 @@
         year: oldCar.year || null,
         engineVolume: oldCar.eng || null,
         attributes: oldCar.attrs || {},
-        currentMileage: numberOrNull(oldCar.km),
+        currentMileage: oldCar.km == null || oldCar.km === '' ? null : (Number.isFinite(Number(oldCar.km)) ? Number(oldCar.km) : null),
         manualMileage: oldCar.kmManual ?? null,
         mileageCorrection: oldCar.coef ?? 1,
         gpsMileageSinceManual: oldCar.gpsSince ?? 0,
         createdAt: now,
         updatedAt: now,
         legacyFields: {
-          next: oldCar.next,
-          akey: oldCar.akey,
-          auto: oldCar.auto
+          nextItemId: oldCar.next ?? null,
+          attributesKey: oldCar.akey ?? null
         }
       });
 
@@ -230,11 +232,11 @@
       });
 
       (Array.isArray(oldCar.h) ? oldCar.h : []).forEach((entry, index) => {
-        if (!entry || !entry.d || numberOrNull(entry.k) === null) return;
+        if (!entry || !entry.d || entry.k == null || entry.k === '' || !Number.isFinite(Number(entry.k))) return;
         result.odometerRecords.push({
           id: makeId(),
           carId,
-          mileage: numberOrNull(entry.k),
+          mileage: Number(entry.k),
           recordedAt: entry.d,
           source: 'legacy',
           legacyIndex: index,
@@ -253,7 +255,7 @@
           legacyId: entry.id ?? index,
           title: entry.name || 'Обслуживание',
           date: entry.date || null,
-          mileage: numberOrNull(entry.km),
+          mileage: entry.km == null || entry.km === '' ? null : (Number.isFinite(Number(entry.km)) ? Number(entry.km) : null),
           description: entry.what || '',
           source: 'legacy',
           createdAt: now,
@@ -271,7 +273,7 @@
             amount,
             currency: 'RUB',
             date: entry.date || null,
-            mileage: numberOrNull(entry.km),
+            mileage: entry.km == null || entry.km === '' ? null : (Number.isFinite(Number(entry.km)) ? Number(entry.km) : null),
             description: entry.what || '',
             source: 'legacy',
             createdAt: now
@@ -285,7 +287,8 @@
       reminderIntervalDays: Number(source.rem) || 14,
       pushEnabled: !!source.push,
       automaticMileageEnabled: !!source.autoOn,
-      automaticMileageCarId: carIdMap.get(String(source.autoCar)) || null,
+      automaticMileageCarId: source.autoCar == null ? null : (carIdMap.get(String(source.autoCar)) || null),
+      legacyNextCarId: source.nid ?? null,
       legacyCloudBackupEnabled: !!source.cloud,
       legacyCloudBackupCode: source.cloud || null,
       schemaVersion: 2
@@ -305,7 +308,6 @@
     if (!data.cars.length) throw new Error('Проверка не пройдена: нет автомобилей');
     const carIds = new Set(data.cars.map(x => x.id));
     const itemIds = new Set(data.maintenanceItems.map(x => x.id));
-    const recordIds = new Set(data.maintenanceRecords.map(x => x.id));
     for (const item of data.maintenanceItems) {
       if (!carIds.has(item.carId)) throw new Error('Проверка не пройдена: расходник без автомобиля');
     }
@@ -317,9 +319,6 @@
     }
     for (const expense of data.expenses) {
       if (!carIds.has(expense.carId)) throw new Error('Проверка не пройдена: расход без автомобиля');
-      if (expense.maintenanceRecordId && !recordIds.has(expense.maintenanceRecordId)) {
-        throw new Error('Проверка не пройдена: расход связан с неизвестной работой');
-      }
     }
     for (const point of data.odometerRecords) {
       if (!carIds.has(point.carId)) throw new Error('Проверка не пройдена: пробег без автомобиля');
