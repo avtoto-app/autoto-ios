@@ -6,7 +6,7 @@
   'use strict';
 
   const DB_NAME = 'autoto-data-v2';
-  const DB_VERSION = 1;
+  const DB_VERSION = 2;
   const LEGACY_STORAGE_KEY = 'autoto-v1';
   const LEGACY_DB_NAME = 'autoto';
   const LEGACY_STORE_NAME = 's';
@@ -72,44 +72,71 @@
         return;
       }
       const request = global.indexedDB.open(DB_NAME, DB_VERSION);
-      request.onupgradeneeded = () => {
-        const db = request.result;
-        if (!db.objectStoreNames.contains('cars')) {
-          db.createObjectStore('cars', { keyPath: 'id' });
+      
+request.onupgradeneeded = () => {
+  const db = request.result;
+  const tx = request.transaction;
+
+  function ensureStore(name, keyPath, indexes) {
+    let store;
+
+    if (!db.objectStoreNames.contains(name)) {
+      store = db.createObjectStore(name, { keyPath });
+    } else {
+      store = tx.objectStore(name);
+    }
+
+    (indexes || []).forEach(index => {
+      const [indexName, indexPath] = index;
+
+      if (store.indexNames.contains(indexName)) {
+        const existing = store.index(indexName);
+
+        if (existing.keyPath !== indexPath) {
+          store.deleteIndex(indexName);
+        } else {
+          return;
         }
-        if (!db.objectStoreNames.contains('maintenanceItems')) {
-          const store = db.createObjectStore('maintenanceItems', { keyPath: 'id' });
-          store.createIndex('byCarId', 'carId', { unique: false });
-        }
-        if (!db.objectStoreNames.contains('maintenanceRecords')) {
-          const store = db.createObjectStore('maintenanceRecords', { keyPath: 'id' });
-          store.createIndex('byCarId', 'carId', { unique: false });
-          store.createIndex('byItemId', 'itemId', { unique: false });
-        }
-        if (!db.objectStoreNames.contains('expenses')) {
-          const store = db.createObjectStore('expenses', { keyPath: 'id' });
-          store.createIndex('byCarId', 'carId', { unique: false });
-          store.createIndex('byRecordId', 'maintenanceRecordId', { unique: false });
-        }
-        if (!db.objectStoreNames.contains('odometerRecords')) {
-          const store = db.createObjectStore('odometerRecords', { keyPath: 'id' });
-          store.createIndex('byCarId', 'carId', { unique: false });
-        }
-        if (!db.objectStoreNames.contains('reminders')) {
-          const store = db.createObjectStore('reminders', { keyPath: 'id' });
-          store.createIndex('byCarId', 'carId', { unique: false });
-        }
-        if (!db.objectStoreNames.contains('attachments')) {
-          const store = db.createObjectStore('attachments', { keyPath: 'id' });
-          store.createIndex('byCarId', 'carId', { unique: false });
-        }
-        if (!db.objectStoreNames.contains('settings')) {
-          db.createObjectStore('settings', { keyPath: 'key' });
-        }
-        if (!db.objectStoreNames.contains('meta')) {
-          db.createObjectStore('meta', { keyPath: 'key' });
-        }
-      };
+      }
+
+      store.createIndex(indexName, indexPath, {
+        unique: false
+      });
+    });
+  }
+
+  ensureStore('cars', 'id', []);
+
+  ensureStore('maintenanceItems', 'id', [
+    ['byCarId', 'carId']
+  ]);
+
+  ensureStore('maintenanceRecords', 'id', [
+    ['byCarId', 'carId'],
+    ['byItemId', 'itemId']
+  ]);
+
+  ensureStore('expenses', 'id', [
+    ['byCarId', 'carId'],
+    ['byRecordId', 'maintenanceRecordId']
+  ]);
+
+  ensureStore('odometerRecords', 'id', [
+    ['byCarId', 'carId']
+  ]);
+
+  ensureStore('reminders', 'id', [
+    ['byCarId', 'carId']
+  ]);
+
+  ensureStore('attachments', 'id', [
+    ['byCarId', 'carId']
+  ]);
+
+  ensureStore('settings', 'key', []);
+  ensureStore('meta', 'key', []);
+};
+
       request.onsuccess = () => {
         const db = request.result;
         db.onversionchange = () => db.close();
@@ -375,22 +402,37 @@
       { key: 'legacyPushEvents', value: safeArray(legacyEvents) }
     );
 
-    result.meta.push({
-      key: 'legacyMigration',
-      value: {
-        completedAt: new Date().toISOString(),
-        source: LEGACY_STORAGE_KEY,
-        version: 2,
-        legacyCars: oldCars.length,
-        legacyMileageHistory: oldCars.reduce(
-          (sum, car) => sum + safeArray(safeObject(car).h).length, 0
-        ),
-        legacyServiceRecords: oldCars.reduce(
-          (sum, car) => sum + safeArray(safeObject(car).log).length, 0
-        ),
-        legacyPushEvents: safeArray(legacyEvents).length
-      }
-    });
+    
+result.meta.push(
+  {
+    key: 'legacyMigration',
+    value: {
+      completedAt: new Date().toISOString(),
+      source: LEGACY_STORAGE_KEY,
+      version: 2,
+      legacyCars: oldCars.length,
+      legacyMileageHistory: oldCars.reduce(
+        (sum, car) => sum + safeArray(safeObject(car).h).length,
+        0
+      ),
+      legacyServiceRecords: oldCars.reduce(
+        (sum, car) => sum + safeArray(safeObject(car).log).length,
+        0
+      ),
+      legacyPushEvents: safeArray(legacyEvents).length
+    }
+  },
+  {
+    key: 'legacySnapshot',
+    value: {
+      savedAt: new Date().toISOString(),
+      source: LEGACY_STORAGE_KEY,
+      garage: source,
+      pushEvents: safeArray(legacyEvents)
+    }
+  }
+);
+
 
     return result;
   }
