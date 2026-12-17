@@ -590,6 +590,7 @@ result.meta.push(
   }
 
   
+
 async function migrateLegacy() {
   const status = await getMigrationStatus();
 
@@ -621,16 +622,14 @@ async function migrateLegacy() {
 
   try {
     const metaStore = tx.objectStore('meta');
+    const markerRequest = metaStore.get('legacyMigration');
 
-    const marker = await new Promise((resolve, reject) => {
-      const request = metaStore.get('legacyMigration');
-      request.onsuccess = () => resolve(request.result || null);
-      request.onerror = () => reject(request.error);
-    });
+    markerRequest.onsuccess = () => {
+      if (markerRequest.result && markerRequest.result.value) {
+        alreadyMigrated = true;
+        return;
+      }
 
-    if (marker && marker.value) {
-      alreadyMigrated = true;
-    } else {
       STORE_NAMES.forEach(storeName => {
         const store = tx.objectStore(storeName);
 
@@ -638,7 +637,13 @@ async function migrateLegacy() {
           store.put(record);
         });
       });
-    }
+    };
+
+    markerRequest.onerror = () => {
+      try {
+        tx.abort();
+      } catch (_) {}
+    };
 
     await done;
   } catch (error) {
@@ -665,6 +670,7 @@ async function migrateLegacy() {
     preserved: converted.meta[0].value
   };
 }
+
 
   global.AutoTODB = {
     open: openDatabase,
