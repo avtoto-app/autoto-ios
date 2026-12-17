@@ -64,94 +64,117 @@
     });
   }
 
-  function openDatabase() {
-    if (dbPromise) return dbPromise;
-    dbPromise = new Promise((resolve, reject) => {
-      if (!global.indexedDB) {
-        reject(new Error('IndexedDB не поддерживается'));
-        return;
-      }
-      const request = global.indexedDB.open(DB_NAME, DB_VERSION);
-      
-request.onupgradeneeded = () => {
-  const db = request.result;
-  const tx = request.transaction;
+ 
+function openDatabase() {
+  if (dbPromise) return dbPromise;
 
-  function ensureStore(name, keyPath, indexes) {
-    let store;
-
-    if (!db.objectStoreNames.contains(name)) {
-      store = db.createObjectStore(name, { keyPath });
-    } else {
-      store = tx.objectStore(name);
+  dbPromise = new Promise((resolve, reject) => {
+    if (!global.indexedDB) {
+      reject(new Error('IndexedDB не поддерживается'));
+      return;
     }
 
-    (indexes || []).forEach(index => {
-      const [indexName, indexPath] = index;
+    let request;
 
-      if (store.indexNames.contains(indexName)) {
-        const existing = store.index(indexName);
+    try {
+      request = global.indexedDB.open(DB_NAME, DB_VERSION);
+    } catch (error) {
+      reject(error);
+      return;
+    }
 
-        if (existing.keyPath !== indexPath) {
-          store.deleteIndex(indexName);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      const tx = request.transaction;
+
+      function ensureStore(name, keyPath, indexes) {
+        let store;
+
+        if (!db.objectStoreNames.contains(name)) {
+          store = db.createObjectStore(name, { keyPath });
         } else {
-          return;
+          store = tx.objectStore(name);
         }
+
+        (indexes || []).forEach(index => {
+          const [indexName, indexPath] = index;
+
+          if (store.indexNames.contains(indexName)) {
+            const existing = store.index(indexName);
+
+            if (existing.keyPath === indexPath) return;
+
+            store.deleteIndex(indexName);
+          }
+
+          store.createIndex(indexName, indexPath, {
+            unique: false
+          });
+        });
       }
 
-      store.createIndex(indexName, indexPath, {
-        unique: false
-      });
-    });
-  }
+      ensureStore('cars', 'id', []);
 
-  ensureStore('cars', 'id', []);
+      ensureStore('maintenanceItems', 'id', [
+        ['byCarId', 'carId']
+      ]);
 
-  ensureStore('maintenanceItems', 'id', [
-    ['byCarId', 'carId']
-  ]);
+      ensureStore('maintenanceRecords', 'id', [
+        ['byCarId', 'carId'],
+        ['byItemId', 'itemId']
+      ]);
 
-  ensureStore('maintenanceRecords', 'id', [
-    ['byCarId', 'carId'],
-    ['byItemId', 'itemId']
-  ]);
+      ensureStore('expenses', 'id', [
+        ['byCarId', 'carId'],
+        ['byRecordId', 'maintenanceRecordId']
+      ]);
 
-  ensureStore('expenses', 'id', [
-    ['byCarId', 'carId'],
-    ['byRecordId', 'maintenanceRecordId']
-  ]);
+      ensureStore('odometerRecords', 'id', [
+        ['byCarId', 'carId']
+      ]);
 
-  ensureStore('odometerRecords', 'id', [
-    ['byCarId', 'carId']
-  ]);
+      ensureStore('reminders', 'id', [
+        ['byCarId', 'carId']
+      ]);
 
-  ensureStore('reminders', 'id', [
-    ['byCarId', 'carId']
-  ]);
+      ensureStore('attachments', 'id', [
+        ['byCarId', 'carId']
+      ]);
 
-  ensureStore('attachments', 'id', [
-    ['byCarId', 'carId']
-  ]);
+      ensureStore('settings', 'key', []);
+      ensureStore('meta', 'key', []);
+    };
 
-  ensureStore('settings', 'key', []);
-  ensureStore('meta', 'key', []);
-};
+    request.onsuccess = () => {
+      const db = request.result;
 
-      request.onsuccess = () => {
-        const db = request.result;
-        db.onversionchange = () => db.close();
-        resolve(db);
-      };
-      request.onerror = () => {
-        dbPromise = null;
-        reject(request.error || new Error('Не удалось открыть базу AutoTO'));
-      };
-      request.onblocked = () => {
-        console.warn('Открытие базы ожидает закрытия другой вкладки');
-      };
-    });
-    return dbPromise;
-  }
+      db.onversionchange = () => db.close();
+
+      resolve(db);
+    };
+
+    request.onerror = () => {
+      dbPromise = null;
+
+      reject(
+        request.error ||
+        new Error('Не удалось открыть базу AutoTO')
+      );
+    };
+
+    request.onblocked = () => {
+      console.warn(
+        'Открытие базы ожидает закрытия другой вкладки'
+      );
+    };
+  });
+
+  dbPromise.catch(() => {
+    dbPromise = null;
+  });
+
+  return dbPromise;
+}
 
   function readLegacyLocalStorage() {
     try {
