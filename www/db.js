@@ -482,6 +482,7 @@ result.meta.push(
       }
     });
 
+   
     data.odometerRecords.forEach(record => {
       if (!carIds.has(record.carId)) {
         throw new Error('У записи пробега отсутствует автомобиль');
@@ -491,8 +492,25 @@ result.meta.push(
       }
     });
 
+    const migrationMarker = data.meta.find(
+      item => item.key === 'legacyMigration'
+    );
+
+    const snapshot = data.meta.find(
+      item => item.key === 'legacySnapshot'
+    );
+
+    if (!migrationMarker || !migrationMarker.value) {
+      throw new Error('Не найдена отметка о миграции');
+    }
+
+    if (!snapshot || !snapshot.value || !snapshot.value.garage) {
+      throw new Error('Не найден полный снимок старых данных');
+    }
+
     return true;
-  }  async function getAll(storeName) {
+  }
+  async function getAll(storeName) {
     if (!STORE_NAMES.includes(storeName)) {
       throw new Error('Неизвестное хранилище: ' + storeName);
     }
@@ -571,58 +589,82 @@ result.meta.push(
     };
   }
 
-  async function migrateLegacy() {
-    const status = await getMigrationStatus();
+  
+async function migrateLegacy() {
+  const status = await getMigrationStatus();
 
-    if (status.completed) {
-      return {
-        migrated: false,
-        reason: 'already_migrated',
-        details: status.details
-      };
-    }
+  if (status.completed) {
+    return {
+      migrated: false,
+      reason: 'already_migrated',
+      details: status.details
+    };
+  }
 
-    const legacy = await readLegacy();
+  const legacy = await readLegacy();
 
-    if (!legacy) {
-      return {
-        migrated: false,
-        reason: 'legacy_data_not_found'
-      };
-    }
+  if (!legacy) {
+    return {
+      migrated: false,
+      reason: 'legacy_data_not_found'
+    };
+  }
 
-    const converted = legacyToV2(legacy.data, legacy.events);
-    validateConverted(converted);
+  const converted = legacyToV2(legacy.data, legacy.events);
+  validateConverted(converted);
 
-    const db = await openDatabase();
-    const tx = db.transaction(STORE_NAMES, 'readwrite');
-    const done = transactionDone(tx);
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_NAMES, 'readwrite');
+  const done = transactionDone(tx);
 
-    try {
+  let alreadyMigrated = false;
+
+  try {
+    const metaStore = tx.objectStore('meta');
+
+    const marker = await new Promise((resolve, reject) => {
+      const request = metaStore.get('legacyMigration');
+      request.onsuccess = () => resolve(request.result || null);
+      request.onerror = () => reject(request.error);
+    });
+
+    if (marker && marker.value) {
+      alreadyMigrated = true;
+    } else {
       STORE_NAMES.forEach(storeName => {
         const store = tx.objectStore(storeName);
+
         converted[storeName].forEach(record => {
           store.put(record);
         });
       });
-
-      await done;
-    } catch (error) {
-      try {
-        tx.abort();
-      } catch (_) {}
-      throw error;
     }
 
+    await done;
+  } catch (error) {
+    try {
+      tx.abort();
+    } catch (_) {}
+
+    throw error;
+  }
+
+  if (alreadyMigrated) {
     return {
-      migrated: true,
-      source: legacy.source,
-      counts: Object.fromEntries(
-        STORE_NAMES.map(name => [name, converted[name].length])
-      ),
-      preserved: converted.meta[0].value
+      migrated: false,
+      reason: 'already_migrated'
     };
   }
+
+  return {
+    migrated: true,
+    source: legacy.source,
+    counts: Object.fromEntries(
+      STORE_NAMES.map(name => [name, converted[name].length])
+    ),
+    preserved: converted.meta[0].value
+  };
+}
 
   global.AutoTODB = {
     open: openDatabase,
