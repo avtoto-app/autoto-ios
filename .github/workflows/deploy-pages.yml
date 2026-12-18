@@ -1,29 +1,29 @@
 name: Deploy AutoTO to GitHub Pages
 
 on:
-push:
-branches:
-- main
-paths:
-- 'www/**'
-- '.github/workflows/deploy-pages.yml'
-workflow_dispatch:
-
-permissions:
-contents: read
-pages: write
-id-token: write
+  push:
+    branches:
+      - main
+    paths:
+      - 'www/**'
+      - '.github/workflows/deploy-pages.yml'
+  workflow_dispatch:
+  permissions:
+  contents: read
+  pages: write
+  id-token: write
 
 concurrency:
-group: pages
-cancel-in-progress: true
+  group: pages
+  cancel-in-progress: true
 
 jobs:
-deploy:
-runs-on: ubuntu-latest
-environment:
-name: github-pages
-url: ${{ steps.deployment.outputs.page_url }}steps:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+      steps:
   - name: Checkout
     uses: actions/checkout@v4
 
