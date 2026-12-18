@@ -51,7 +51,20 @@ h3{margin:0 0 8px;font-size:19px}
  margin-bottom:18px;
 }
 .hero:after{content:"";position:absolute;width:280px;height:280px;border-radius:50%;right:5%;top:-150px;background:#f2b20e12;filter:blur(4px);pointer-events:none}
-.hero-info,.hero-visual{position:relative;z-index:1;min-width:0}
+.hero-info,.hero-visual{
+ position:relative;
+ z-index:1;
+ min-width:0;
+}
+
+.hero-visual{
+ order:-1;
+ display:flex;
+ align-items:center;
+ justify-content:center;
+ width:100%;
+ margin:0;
+}
 .hero-carname{font-size:clamp(22px,3vw,30px);font-weight:800;letter-spacing:-.04em;cursor:pointer;margin:0 0 5px}
 .hero-meta{font-size:13px;color:var(--mut);margin-bottom:20px}
 .hero-km-label{font-size:12px;color:var(--mut);margin-bottom:5px}
