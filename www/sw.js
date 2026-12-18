@@ -1,14 +1,27 @@
 /* AutoTO Service Worker */
-const CACHE_NAME='autoto-v7';
+const CACHE_NAME='autoto-v8';
 const PRECACHE_FILES=['./','index.html','cars.js','db.js','manifest.webmanifest','icon-192.png','icon-512.png','images/car-cover.png'];
 
 self.addEventListener('install',event=>{event.waitUntil((async()=>{const c=await caches.open(CACHE_NAME);await Promise.all(PRECACHE_FILES.map(f=>c.add(f).catch(()=>null)));await self.skipWaiting()})())});
 self.addEventListener('activate',event=>{event.waitUntil((async()=>{const n=await caches.keys();await Promise.all(n.filter(x=>x.startsWith('autoto-')&&x!==CACHE_NAME).map(x=>caches.delete(x)));await self.clients.claim()})())});
 
 self.addEventListener('fetch',event=>{
- const r=event.request;if(r.method!=='GET')return;const u=new URL(r.url);if(u.origin!==self.location.origin)return;
- if(r.mode==='navigate'){event.respondWith((async()=>{try{const x=await fetch(r,{cache:'no-cache'});if(x&&x.ok){const c=await caches.open(CACHE_NAME);await c.put(r,x.clone())}return x}catch(e){return await caches.match(r)||await caches.match(new URL('index.html',self.registration.scope).href)||new Response('AutoTO offline',{status:503})}})());return}
- event.respondWith((async()=>{const c=await caches.match(r);if(c)return c;try{const x=await fetch(r);if(x&&x.ok&&x.type==='basic'){const q=await caches.open(CACHE_NAME);await q.put(r,x.clone())}return x}catch(e){return new Response('',{status:503})}})())
+ const r=event.request;
+ if(r.method!=='GET')return;
+ const u=new URL(r.url);
+ if(u.origin!==self.location.origin)return;
+ event.respondWith((async()=>{
+   try{
+     const response=await fetch(r,{cache:'no-store'});
+     if(response&&response.ok&&response.type==='basic'){
+       const cache=await caches.open(CACHE_NAME);
+       await cache.put(r,response.clone());
+     }
+     return response;
+   }catch(error){
+     return await caches.match(r)||new Response('',{status:503,statusText:'Offline'});
+   }
+ })());
 });
 
 function openReminderDatabase(){return new Promise((resolve,reject)=>{const r=indexedDB.open('autoto',1);r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains('s'))r.result.createObjectStore('s')};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onblocked=()=>reject(new Error('blocked'))})}
