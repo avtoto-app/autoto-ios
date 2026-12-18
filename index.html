@@ -675,7 +675,22 @@ $('#ov').onclick=e=>{if(e.target.id=='ov')hide()};
 if(NATIVE&&G.autoOn)autoStart().catch(()=>{G.autoOn=0;save()});
 try{navigator.storage.persist()}catch(e){}
 if(fresh)idbGet('data').then(d=>{try{if(d&&adopt(JSON.parse(d))){save();render();alert('Данные восстановлены из копии на этом телефоне.')}}catch(e){}});
-if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').catch(()=>{});if(PUSH_URL&&!NATIVE){$('#pn').style.display='block';if(G.push)$('#pn').textContent='Уведомления включены'}}
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', async () => {
+    try {
+      const registration = await navigator.serviceWorker.register('./sw.js', {
+        updateViaCache: 'none'
+      });
+      await registration.update();
+      if (PUSH_URL && !NATIVE) {
+        $('#pn').style.display = 'block';
+        if (G.push) $('#pn').textContent = 'Уведомления включены';
+      }
+    } catch (error) {
+      console.error('AutoTO Service Worker:', error);
+    }
+  });
+}
 render();
 
 </script>
