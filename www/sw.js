@@ -1,5 +1,5 @@
 /* AutoTO Service Worker */
-const CACHE_NAME='autoto-v5';
+const CACHE_NAME='autoto-v6';
 const PRECACHE_FILES=['./','index.html','cars.js','db.js','manifest.webmanifest','icon-192.png','icon-512.png','images/car-cover.png'];
 
 self.addEventListener('install',event=>{event.waitUntil((async()=>{const c=await caches.open(CACHE_NAME);await Promise.all(PRECACHE_FILES.map(f=>c.add(f).catch(()=>null)));await self.skipWaiting()})())});
