@@ -59,7 +59,8 @@ r.onerror = no;
 self.addEventListener('push', e => {
 e.waitUntil((async () => {
 let ev = [];
-  try {
+
+try {
   const d = await db();
   ev = await new Promise(ok => {
     const q = d.transaction('s').objectStore('s').get('ev');
@@ -92,7 +93,7 @@ try {
   const d = await db();
   d.transaction('s', 'readwrite').objectStore('s').put(ev, 'ev');
 } catch (x) {}
-  })());
+})());
 });
 
 self.addEventListener('notificationclick', e => {
