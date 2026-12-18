@@ -137,7 +137,7 @@ select{background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.o
 #gs{position:absolute!important;width:1px!important;height:1px!important;opacity:0!important;pointer-events:none!important}
 #garageView{min-height:55vh}
 .garage-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px}
-.garage-card{position:relative;display:flex;flex-direction:column;text-align:left;min-width:0;min-height:210px;padding:17px;border-radius:17px;border:1px solid var(--line);background:linear-gradient(145deg,#1a2026,#12171c);color:var(--ink);overflow:hidden}
+.garage-card-wrap{position:relative;min-width:0}.garage-card{position:relative;display:flex;flex-direction:column;text-align:left;width:100%;min-width:0;min-height:210px;padding:17px;border-radius:17px;border:1px solid var(--line);background:linear-gradient(145deg,#1a2026,#12171c);color:var(--ink);overflow:hidden}.garage-delete{position:absolute;z-index:2;top:12px;right:12px;width:34px;height:34px;padding:0;border:1px solid #633b38;border-radius:10px;background:#2b1b1b;color:var(--bad);font-size:21px;line-height:1}.garage-delete:active{background:#492322}.garage-current{margin-right:40px}
 .garage-card.active{border-color:#a47b13;box-shadow:inset 0 0 0 1px #f2b20e40}
 .garage-card:before{content:"";position:absolute;width:150px;height:150px;border-radius:50%;background:#f2b20e0c;right:-65px;top:-75px}
 .garage-card-top{display:flex;align-items:center;justify-content:space-between;gap:8px;position:relative}
@@ -335,12 +335,15 @@ function garageRender(){
   const box=$('#garageGrid');if(!box)return;
   box.innerHTML=G.cars.map(c=>{
     const km=c.km==null?'Пробег не указан':fmt(c.km)+' <span>км</span>';
-    return `<button class="garage-card ${c.id==S.id?'active':''}" onclick="chooseGarageCar(${c.id})">
-      <div class="garage-card-top"><span class="garage-car-icon">⌁</span>${c.id==S.id?'<span class="garage-current">Выбран</span>':''}</div>
-      <div class="garage-name">${esc(c.car||'Новый автомобиль')}</div>
-      <div class="garage-year">${c.year?esc(c.year)+' год выпуска':'Год не указан'}</div>
-      <div class="garage-km">${km}</div>
-    </button>`;
+    return `<div class="garage-card-wrap">
+      <button class="garage-card ${c.id==S.id?'active':''}" onclick="chooseGarageCar(${c.id})">
+        <div class="garage-card-top"><span class="garage-car-icon">⌁</span>${c.id==S.id?'<span class="garage-current">Выбран</span>':''}</div>
+        <div class="garage-name">${esc(c.car||'Новый автомобиль')}</div>
+        <div class="garage-year">${c.year?esc(c.year)+' год выпуска':'Год не указан'}</div>
+        <div class="garage-km">${km}</div>
+      </button>
+      <button class="garage-delete" type="button" aria-label="Удалить ${esc(c.car||'автомобиль')}" title="Удалить автомобиль" onclick="deleteGarageCar(${c.id})">×</button>
+    </div>`;
   }).join('')+`<button class="add-car" onclick="addGarageCar()"><strong>＋</strong> Добавить автомобиль</button>`;
 }
 function chooseGarageCar(id){
@@ -497,10 +500,16 @@ function switchCar(v){
   if(v=='new'){addGarageCar();return}
   G.cur=+v;S=G.cars.find(c=>c.id==G.cur);save();render();
 }
-function delCar(){
-  if(G.cars.length<2||!confirm('Удалить эту машину со всеми записями?'))return;
-  G.cars=G.cars.filter(c=>c.id!=S.id);S=G.cars[0];G.cur=S.id;save();hide();render();
+function deleteGarageCar(id,closeSheet=false){
+  const car=G.cars.find(c=>c.id==id);if(!car)return;
+  if(G.cars.length<2){alert('Нельзя удалить единственный автомобиль. Сначала добавьте другой автомобиль.');return}
+  const name=car.car||'этот автомобиль';
+  if(!confirm(`Удалить «${name}» из гаража? Вместе с ним будут удалены его записи обслуживания, история пробега и расходы. Остальные автомобили и их данные останутся без изменений.`))return;
+  G.cars=G.cars.filter(c=>c.id!=id);
+  if(G.cur==id){S=G.cars[0];G.cur=S.id}
+  save();if(closeSheet)hide();render();
 }
+function delCar(){deleteGarageCar(S.id,true)}
 function tab(n){$('#v1').hidden=n!=1;$('#v2').hidden=n!=2;$('#t1').classList.toggle('on',n==1);$('#t2').classList.toggle('on',n==2);if(n==2)exp()}
 const rub=n=>fmt(n)+' ₽';
 function exp(){
