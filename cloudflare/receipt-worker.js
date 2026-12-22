@@ -128,8 +128,8 @@ export default {
       description: String(item.description || item.name || "Позиция без названия").slice(0, 180),
       product: item.product ? String(item.product).slice(0, 180) : null,
       category: item.category ? String(item.category).slice(0, 80) : null,
-      total: Number.isFinite(Number(item.total)) ? Number(item.total) : null,
-      amount: Number.isFinite(Number(item.amount)) ? Number(item.amount) : null,
+      total: item.total != null && item.total !== '' && Number.isFinite(Number(item.total)) ? Number(item.total) : null,
+      amount: item.amount != null && item.amount !== '' && Number.isFinite(Number(item.amount)) ? Number(item.amount) : null,
       maintenance_item: item.maintenance_item ? String(item.maintenance_item).slice(0, 100) : null,
       is_maintenance: item.is_maintenance === true
     })) : [];
@@ -140,7 +140,7 @@ export default {
       date: /^\d{4}-\d{2}-\d{2}$/.test(String(extracted.date || "")) ? extracted.date : null,
       odometer_km: Number.isInteger(extracted.odometer_km) && extracted.odometer_km >= 0 ? extracted.odometer_km : null,
       currency: extracted.currency ? String(extracted.currency).slice(0, 8) : "RUB",
-      total: Number.isFinite(Number(extracted.total)) ? Number(extracted.total) : null,
+      total: extracted.total != null && extracted.total !== '' && Number.isFinite(Number(extracted.total)) ? Number(extracted.total) : null,
       summary: String(extracted.summary || "").slice(0, 500),
       items
     }, 200, origin);
