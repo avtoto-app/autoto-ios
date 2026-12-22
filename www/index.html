@@ -245,7 +245,7 @@ select{background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.o
       <p class="note"><b>АвтоТО</b> — бесплатный личный журнал обслуживания. Работает без регистрации; данные по умолчанию остаются в вашем браузере.</p>
     </div>
     <div id="v2" hidden>
-      <section class="top"><b>Расходы на обслуживание</b><p class="m2">Распознай заказ-наряд, чек или PDF и подготовь записи автоматически.</p><button class="p widebtn" style="margin-top:10px" onclick="receiptChoose()">▧ Сканировать документ с ИИ</button><input id="receiptFile" type="file" accept="image/jpeg,image/png,image/webp,application/pdf,.pdf" hidden onchange="receiptScan(this)"></section>
+      <section class="top"><b>Импорт документа</b><p class="m2">Распознай заказ-наряд, чек или PDF и подготовь записи автоматически.</p><button class="p widebtn" style="margin-top:10px" onclick="receiptChoose()">▧ Сканировать документ с ИИ</button><input id="receiptFile" type="file" accept="image/jpeg,image/png,image/webp,application/pdf,.pdf" hidden onchange="receiptScan(this)"></section>
       <section class="top"><b>Расходы на обслуживание</b><label>Период<select id="ey" onchange="exp()"></select></label><label>Сортировка<select id="es" onchange="exp()"><option value="d">Сначала новые</option><option value="c">Сначала дорогие</option></select></label><div id="esum" style="margin-top:10px"></div></section>
       <div id="elist"></div>
     </div>
