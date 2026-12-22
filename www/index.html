@@ -137,7 +137,7 @@ select{background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.o
 #gs{position:absolute!important;width:1px!important;height:1px!important;opacity:0!important;pointer-events:none!important}
 #garageView{min-height:55vh}
 .garage-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px}
-.garage-card-wrap{position:relative;min-width:0}.garage-card{position:relative;display:flex;flex-direction:column;text-align:left;width:100%;min-width:0;min-height:210px;padding:17px;border-radius:17px;border:1px solid var(--line);background:linear-gradient(145deg,#1a2026,#12171c);color:var(--ink);overflow:hidden}.garage-delete{-webkit-appearance:none;appearance:none;display:grid;place-items:center;position:absolute;z-index:2;top:12px;right:12px;width:34px;height:34px;padding:0;border:1px solid #633b38;border-radius:10px;background:#2b1b1b;color:var(--bad);font-size:21px;line-height:1}.garage-delete:active{background:#492322}.garage-current{margin-right:40px}
+.garage-card-wrap{position:relative;min-width:0}.garage-card{position:relative;display:flex;flex-direction:column;text-align:left;width:100%;min-width:0;min-height:210px;padding:17px;border-radius:17px;border:1px solid var(--line);background:linear-gradient(145deg,#1a2026,#12171c);color:var(--ink);overflow:hidden;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;touch-action:manipulation}.garage-card.inactive-context-target{cursor:pointer}.garage-menu-list{display:grid;gap:8px;margin-top:18px}.garage-menu-list button{width:100%;text-align:left;border:1px solid #303943;border-radius:12px;background:#20262c;color:var(--ink);padding:14px 15px;font-weight:650}.garage-menu-list button.danger{color:#ef9292;border-color:#603a3d;background:#291d20}.garage-delete{-webkit-appearance:none;appearance:none;display:grid;place-items:center;position:absolute;z-index:2;top:12px;right:12px;width:34px;height:34px;padding:0;border:1px solid #633b38;border-radius:10px;background:#2b1b1b;color:var(--bad);font-size:21px;line-height:1}.garage-delete:active{background:#492322}.garage-current{margin-right:40px}
 .garage-card.active{border-color:#a47b13;box-shadow:inset 0 0 0 1px #f2b20e40}
 .garage-card:before{content:"";position:absolute;width:150px;height:150px;border-radius:50%;background:#f2b20e0c;right:-65px;top:-75px}
 .garage-card-top{display:flex;align-items:center;justify-content:space-between;gap:8px;position:relative}
@@ -331,18 +331,52 @@ function showGarage(){
   $('#navHome').classList.remove('active');$('#navGarage').classList.add('active');
   window.scrollTo({top:0,behavior:'smooth'});
 }
+let garageLongPressTimer=null;
+let garageLongPressCarId=null;
+function garagePressStart(event,id){
+  if(id==S.id||event.button>0)return;
+  clearTimeout(garageLongPressTimer);
+  garageLongPressTimer=setTimeout(()=>{
+    garageLongPressCarId=id;
+    garageInactiveCarMenu(id);
+    garageHaptic();
+  },550);
+}
+function garagePressEnd(){
+  clearTimeout(garageLongPressTimer);
+  garageLongPressTimer=null;
+}
+function garageCardClick(id){
+  if(garageLongPressCarId===id){garageLongPressCarId=null;return}
+  chooseGarageCar(id);
+}
+function garageContextMenu(event,id){
+  if(id==S.id)return;
+  event.preventDefault();
+  garagePressEnd();
+  garageLongPressCarId=id;
+  garageInactiveCarMenu(id);
+  garageHaptic();
+}
+function garageInactiveCarMenu(id){
+  const c=G.cars.find(x=>x.id==id);if(!c||c.id==S.id)return;
+  sheet(`<h3>${esc(c.car||'Автомобиль')}</h3><div class="garage-menu-list">
+    <button onclick="hide();chooseGarageCar(${id})">Сделать текущим</button>
+    <button class="danger" onclick="deleteGarageCar(${id},true)">Удалить автомобиль</button>
+    <button class="s" onclick="hide()">Отмена</button>
+  </div>`);
+}
 function garageRender(){
   const box=$('#garageGrid');if(!box)return;
-  box.innerHTML=G.cars.map(c=>{
+  const ordered=[...G.cars.filter(c=>c.id==S.id),...G.cars.filter(c=>c.id!=S.id)];
+  box.innerHTML=ordered.map(c=>{
     const km=c.km==null?'Пробег не указан':fmt(c.km)+' <span>км</span>';
-    return `<div class="garage-card-wrap">
-      <button class="garage-card ${c.id==S.id?'active':''}" onclick="chooseGarageCar(${c.id})">
-        <div class="garage-card-top"><span class="garage-car-icon">⌁</span>${c.id==S.id?'<span class="garage-current">Выбран</span>':''}</div>
-        <div class="garage-name">${esc(c.car||'Новый автомобиль')}</div>
-        <div class="garage-year">${c.year?esc(c.year)+' год выпуска':'Год не указан'}</div>
-        <div class="garage-km">${km}</div>
-      </button>
-      <button class="garage-delete" type="button" aria-label="Удалить ${esc(c.car||'автомобиль')}" title="Удалить автомобиль" onclick="deleteGarageCar(${c.id})">×</button>
+    const inactive=c.id!=S.id;
+    return `<div class="garage-card ${inactive?'inactive-context-target':'active'}" role="button" tabindex="0" aria-label="${esc(c.car||'Автомобиль')}, ${inactive?'долгое нажатие — действия, короткое — выбрать':'текущий автомобиль'}" onclick="garageCardClick(${c.id})" onpointerdown="garagePressStart(event,${c.id})" onpointerup="garagePressEnd()" onpointercancel="garagePressEnd()" onpointerleave="garagePressEnd()" oncontextmenu="garageContextMenu(event,${c.id})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();garageCardClick(${c.id})}else if((event.key==='F10'&&event.shiftKey)||event.key==='ContextMenu'){event.preventDefault();garageContextMenu(event,${c.id})}">
+      <div class="garage-card-top"><span class="garage-car-icon">⌁</span>${c.id==S.id?'<span class="garage-current">Выбран</span>':''}</div>
+      <div class="garage-name">${esc(c.car||'Новый автомобиль')}</div>
+      <div class="garage-year">${c.year?esc(c.year)+' год выпуска':'Год не указан'}</div>
+      <div class="garage-km">${km}</div>
     </div>`;
   }).join('')+`<button class="add-car" onclick="addGarageCar()"><strong>＋</strong> Добавить автомобиль</button>`;
 }
@@ -611,6 +645,11 @@ function fileLoad(inp){
 const GEN={'Моторное масло':'моторного масла','Масляный фильтр':'масляного фильтра','Воздушный фильтр':'воздушного фильтра','Салонный фильтр':'салонного фильтра','Свечи зажигания':'свечей зажигания','Топливный фильтр':'топливного фильтра','Тормозная жидкость':'тормозной жидкости','Антифриз':'антифриза','Ремень ГРМ с роликами':'ремня ГРМ с роликами','Цепь ГРМ (проверка)':'проверки цепи ГРМ','ГРМ: ремень или цепь (уточнить)':'замены ГРМ','Приводной ремень':'приводного ремня','Колодки передние':'передних колодок','Колодки задние':'задних колодок','Тормозные диски':'тормозных дисков','Масло МКПП':'масла МКПП','Масло АКПП (частично)':'масла АКПП','Масло вариатора':'масла вариатора','Масло роботизированной КПП':'масла роботизированной КПП','Масло раздатки и заднего моста':'масла раздатки и заднего моста','Стойки стабилизатора':'стоек стабилизатора','Амортизаторы':'амортизаторов','Шаровые опоры, рычаги, сайлентблоки: осмотр':'осмотра шаровых опор, рычагов и сайлентблоков','Патрубки, шланги и сальники: осмотр':'осмотра патрубков, шлангов и сальников','Ступичные подшипники: осмотр':'осмотра ступичных подшипников','Аккумулятор':'аккумулятора','Щётки стеклоочистителя':'щёток стеклоочистителя'};
 const costLabel=(n,g)=>GEN[n]?'Стоимость '+GEN[n]:g?'Стоимость '+g:'Стоимость замены ('+n+')';
 const NATIVE=!!(window.Capacitor&&Capacitor.isNativePlatform&&Capacitor.isNativePlatform());
+const HAPTICS=NATIVE&&Capacitor.registerPlugin?Capacitor.registerPlugin('Haptics'):null;
+function garageHaptic(){
+  if(!HAPTICS)return;
+  try{HAPTICS.impact({style:'LIGHT'}).catch(()=>{})}catch(e){}
+}
 let bgId=null,bgLast=null,bgSaved=0;
 async function autoStart(){
   const BG=Capacitor.registerPlugin('BackgroundGeolocation');bgLast=null;
