@@ -9,7 +9,7 @@ This Worker receives a receipt/order PDF or image, forwards it to the OpenAI Res
    - `CLOUDFLARE_API_TOKEN`
    - `CLOUDFLARE_ACCOUNT_ID`
    - `OPENAI_API_KEY` (create a separate API key in the OpenAI Platform; ChatGPT subscription is not API credit).
-3. Push the files in this folder. The workflow deploys the Worker and installs `OPENAI_API_KEY` as a Cloudflare secret.
+3. Push the files in this folder. The workflow deploys the Worker and installs `OPENAI_API_KEY` as a Cloudflare secret. The OpenAI API is billed separately from a ChatGPT subscription; create an API project with billing enabled.
 4. The Worker URL is `https://autoto-receipts.rooslan-st.workers.dev/parse`. If Cloudflare assigns a different workers.dev subdomain, update `RECEIPT_API` in `www/index.html`.
 
 ## Privacy and limits
